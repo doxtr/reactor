@@ -1,5 +1,5 @@
 # Asset builder stage (venv, PlantUML, Draw.io, d2)
-FROM doxtr/reactor-builder-assets:0.0.17 AS builder
+FROM doxtr/reactor-builder-assets:0.0.18 AS builder
 
 # Dedicated fonts image — fonts are imported from here instead of the builder.
 # Pin this tag to match your published fonts image.
@@ -9,7 +9,7 @@ FROM doxtr/reactor-builder-fonts:0.0.1 AS fonts
 # STAGE 2: Final Runtime Environment
 # ==========================================
 FROM ubuntu:26.04
-LABEL maintainer="Jens Frey <jens.frey@coffeecrew.org>" Version="2026-10-11"
+LABEL maintainer="Jens Frey <jens.frey@coffeecrew.org>" Version="2026-10-19"
 
 # Check for updates here: https://github.com/nvm-sh/nvm
 ARG NVM_VER=v0.40.8
@@ -53,6 +53,13 @@ COPY --from=builder /usr/local/bin/d2 /usr/local/bin/d2
 # doxtr-rag: pre-baked bge-m3 ONNX weights (1024-dim, pinned revision)
 COPY --from=builder /staging/models/bge-m3 /opt/models/bge-m3
 
+# Hugo extended (static Go binary) + Dart Sass (standalone) for building and
+# previewing Hugo sites, including SCSS themes.
+COPY --from=builder /staging/hugo /usr/local/bin/hugo
+COPY --from=builder /staging/dart-sass /opt/dart-sass
+RUN ln -sf /opt/dart-sass/sass /usr/local/bin/sass
+
+
 # Copy fonts from the dedicated fonts image
 COPY --from=fonts /staging/fonts /usr/share/fonts/truetype/custom
 
@@ -68,6 +75,8 @@ RUN curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/${NVM_VER}/install.sh 
      && . $NVM_DIR/nvm.sh \
      && nvm install --lts \
      && nvm use --lts \
+     && npm install -g @mermaid-js/mermaid-cli \
+     && ln -s $(dirname $(which node))/mmdc /usr/local/bin/mmdc \
      && ln -s $(which node) /usr/local/bin/node \
      && ln -s $(which npm) /usr/local/bin/npm
 
