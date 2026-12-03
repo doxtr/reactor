@@ -1,5 +1,5 @@
 # Asset builder stage (venv, PlantUML, Draw.io, d2)
-FROM doxtr/reactor-builder-assets:0.0.20 AS builder
+FROM doxtr/reactor-builder-assets:0.0.21 AS builder
 
 # Dedicated fonts image — fonts are imported from here instead of the builder.
 # Pin this tag to match your published fonts image.
@@ -9,7 +9,7 @@ FROM doxtr/reactor-builder-fonts:0.0.1 AS fonts
 # STAGE 2: Final Runtime Environment
 # ==========================================
 FROM ubuntu:26.04
-LABEL maintainer="Jens Frey <jens.frey@coffeecrew.org>" Version="2026-11-30"
+LABEL maintainer="Jens Frey <jens.frey@coffeecrew.org>" Version="2026-12-03"
 
 # Check for updates here: https://github.com/nvm-sh/nvm
 ARG NVM_VER=v0.40.8
@@ -89,10 +89,25 @@ RUN apt-get update && apt-get install -y curl gnupg \
 # Pre-provision d2's Chromium (exact pinned revision) into the runtime image.
 RUN printf 'x -> y\n' > /tmp/_warmup.d2; printf 'y\n' | d2 /tmp/_warmup.d2 /tmp/_warmup.png >/dev/null 2>&1 || true && rm -f /tmp/_warmup.png /tmp/_warmup.d2
 
-# Final Configurations (PlantUML symlink & Font Cache)
+# Final Configurations (PlantUML symlink, Font Cache & Headless Chrome Warmup)
+# Run a one-time headless Chrome warmup after fc-cache so Chrome's bundled
+# fontconfig pre-bakes *-le64.cache-12 into /var/cache/fontconfig (drops cold
+# Chromium startup in CI from ~47s to <1s).
 RUN export TERM=dumb && \
     ln -sf /usr/local/plantuml/plantuml.jar /usr/share/plantuml/plantuml.jar && \
-    fc-cache -f && luaotfload-tool --update --force && \
+    fc-cache -f && \
+    CHROME_BIN="$(find /root/.cache/puppeteer/chrome -type f -name chrome -perm -111 2>/dev/null | sort -V -r | head -n 1)" && \
+    if [ -n "${CHROME_BIN}" ]; then \
+        CHROME_PROF="$(mktemp -d /tmp/chrome-fc-warmup-XXXXXX)" && \
+        "${CHROME_BIN}" --headless=new --no-sandbox --disable-setuid-sandbox --disable-dev-shm-usage --disable-gpu --user-data-dir="${CHROME_PROF}" --dump-dom 'data:text/html,<p style="font-family:sans-serif,serif,monospace">warmup</p>' >/dev/null && \
+        rm -rf "${CHROME_PROF}" /tmp/.com.google.Chrome.* /tmp/.org.chromium.Chromium.*; \
+    else \
+        echo "ERROR: Puppeteer Chrome binary not found under /root/.cache/puppeteer/chrome" >&2 && exit 1; \
+    fi && \
+    chmod -R a+rX /var/cache/fontconfig && \
+    echo "Fontconfig cache summary:" && \
+    find /var/cache/fontconfig -maxdepth 1 -name '*.cache-*' | sed 's/.*\.//' | sort | uniq -c && \
+    luaotfload-tool --update --force && \
     mkdir -p /var/lib/texmf/luatex-cache && \
     chmod -R 777 /var/lib/texmf/luatex-cache
 
