@@ -1,15 +1,23 @@
+ARG BUILDER_IMAGE=doxtr/reactor-builder-assets:0.0.21
+ARG FONTS_IMAGE=doxtr/reactor-builder-fonts:0.0.1
+ARG BASE_IMAGE=ubuntu:26.04
+
 # Asset builder stage (venv, PlantUML, Draw.io, d2)
-FROM doxtr/reactor-builder-assets:0.0.21 AS builder
+FROM ${BUILDER_IMAGE} AS builder
 
 # Dedicated fonts image — fonts are imported from here instead of the builder.
 # Pin this tag to match your published fonts image.
-FROM doxtr/reactor-builder-fonts:0.0.1 AS fonts
+FROM ${FONTS_IMAGE} AS fonts
 
 # ==========================================
 # STAGE 2: Final Runtime Environment
 # ==========================================
-FROM ubuntu:26.04
+FROM ${BASE_IMAGE}
 LABEL maintainer="Jens Frey <jens.frey@coffeecrew.org>" Version="2026-12-03"
+
+ARG APT_MIRROR=""
+ARG APT_SECURITY_MIRROR=""
+ARG APT_PROXY=""
 
 # Check for updates here: https://github.com/nvm-sh/nvm
 ARG NVM_VER=v0.40.8
@@ -28,21 +36,69 @@ COPY .bashrc /root/.bashrc
 COPY default.template /etc/nginx/templates/default.template
 
 # Install System and Runtime Dependencies
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    curl wget python3-minimal aria2 \
-    graphviz imagemagick make git git-lfs \
-    openjdk-25-jdk-headless plantuml python3-docutils \
-    latexmk xindy lmodern texlive-full \
-    texlive-fonts-extra texlive-fonts-recommended texlive-font-utils \
-    ghostscript dvipng qpdf poppler-utils tikzit qtikz \
-    nginx xvfb fontconfig ca-certificates \
-    # Draw.io dependencies
-    libgl1-mesa-dri libosmesa6 x11-xserver-utils \
-    libgtk-3-0t64 libnss3 libxss1 libasound2t64 libgbm1 libx11-xcb1 \
-    libxcomposite1 libxrandr2 libxdamage1 libxi6 libxtst6 \
-    libglib2.0-0t64 libxext6 libxfixes3 libdrm2 libxshmfence1 \
-    libpangocairo-1.0-0 fonts-liberation libgl1 libsecret-1-0 \
-    libappindicator3-1 libnotify4 \
+RUN set -eu; \
+    _apt_configured=0; \
+    _apt_host() { printf '%s' "$1" | sed -E 's#^[a-zA-Z]+://##; s#/.*$##; s#^.*@##; s#^\[##; s#\](:[0-9]+)?$##; s#:[0-9]+$##'; }; \
+    if [ -n "${APT_MIRROR:-}" ]; then \
+      _m="${APT_MIRROR%/}"; _s="${APT_SECURITY_MIRROR:-}"; _s="${_s%/}"; \
+      if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then \
+        cp /etc/apt/sources.list.d/ubuntu.sources /etc/apt/sources.list.d/.ubuntu.sources.orig; \
+        awk -v mirror="$_m" -v sec="$_s" 'function flush(n,i,is_sec,l){if(buf=="")return; n=split(buf,l,"\n"); is_sec=0; for(i=1;i<=n;i++){if(l[i]~/^Suites:.*-security([ \t]|$)/)is_sec=1} for(i=1;i<=n;i++){if(l[i]~/^URIs:[ \t]*/){if(is_sec && sec!=""){l[i]="URIs: " sec "/"} else if(!is_sec){l[i]="URIs: " mirror "/"}} print l[i]} buf=""} /^[ \t]*$/{flush(); print $0; next} {buf=(buf==""?$0:buf "\n" $0)} END{flush()}' \
+          /etc/apt/sources.list.d/.ubuntu.sources.orig > /etc/apt/sources.list.d/ubuntu.sources; \
+      fi; \
+      if [ -f /etc/apt/sources.list ]; then \
+        cp /etc/apt/sources.list /etc/apt/.sources.list.orig; \
+        awk -v mirror="$_m" -v sec="$_s" '/^[ \t]*deb(-src)?[ \t]+/{is_sec=($0~/-security([ \t]|$)/); t=""; if(is_sec && sec!="") t=sec "/"; else if(!is_sec) t=mirror "/"; if(t!=""){for(i=1;i<=NF;i++){if($i~/^https?:\/\//){$i=t; break}}}} {print}' \
+          /etc/apt/.sources.list.orig > /etc/apt/sources.list; \
+      fi; \
+      _hm="$(_apt_host "$_m")"; \
+      { \
+        printf 'Acquire::http::Proxy::%s "DIRECT";\n' "$_hm"; \
+        printf 'Acquire::https::Proxy::%s "DIRECT";\n' "$_hm"; \
+        case "$_m" in https://*) printf 'Acquire::https::%s::Verify-Peer "false";\nAcquire::https::%s::Verify-Host "false";\n' "$_hm" "$_hm" ;; esac; \
+        if [ -n "$_s" ]; then \
+          _hs="$(_apt_host "$_s")"; \
+          if [ "$_hs" != "$_hm" ]; then \
+            printf 'Acquire::http::Proxy::%s "DIRECT";\n' "$_hs"; \
+            printf 'Acquire::https::Proxy::%s "DIRECT";\n' "$_hs"; \
+          fi; \
+          case "$_s" in https://*) if [ "$_hs" != "$_hm" ] || [ "${_m#https://}" = "$_m" ]; then printf 'Acquire::https::%s::Verify-Peer "false";\nAcquire::https::%s::Verify-Host "false";\n' "$_hs" "$_hs"; fi ;; esac; \
+        fi; \
+      } > /etc/apt/apt.conf.d/99doxtr-local-apt; \
+      _apt_configured=1; \
+    elif [ -n "${APT_PROXY:-}" ]; then \
+      { \
+        printf 'Acquire::http::Proxy "%s";\n' "${APT_PROXY}"; \
+        printf 'Acquire::https::Proxy "%s";\n' "${HTTPS_PROXY:-DIRECT}"; \
+      } > /etc/apt/apt.conf.d/99doxtr-local-apt; \
+      _apt_configured=1; \
+    fi; \
+    if [ "$_apt_configured" -eq 1 ]; then \
+      if ! apt-get update -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 -o Acquire::Retries=1; then \
+        echo "WARNING: Local APT config failed in container; falling back to upstream mirrors" >&2; \
+        if [ -f /etc/apt/sources.list.d/.ubuntu.sources.orig ]; then mv /etc/apt/sources.list.d/.ubuntu.sources.orig /etc/apt/sources.list.d/ubuntu.sources; fi; \
+        if [ -f /etc/apt/.sources.list.orig ]; then mv /etc/apt/.sources.list.orig /etc/apt/sources.list; fi; \
+        rm -f /etc/apt/apt.conf.d/99doxtr-local-apt; \
+        apt-get update; \
+      fi; \
+    else \
+      apt-get update; \
+    fi; \
+    apt-get install -y --no-install-recommends \
+      curl wget python3-minimal aria2 \
+      graphviz imagemagick make git git-lfs \
+      openjdk-25-jdk-headless plantuml python3-docutils \
+      latexmk xindy lmodern texlive-full \
+      texlive-fonts-extra texlive-fonts-recommended texlive-font-utils \
+      ghostscript dvipng qpdf poppler-utils tikzit qtikz \
+      nginx xvfb fontconfig ca-certificates \
+      # Draw.io dependencies
+      libgl1-mesa-dri libosmesa6 x11-xserver-utils \
+      libgtk-3-0t64 libnss3 libxss1 libasound2t64 libgbm1 libx11-xcb1 \
+      libxcomposite1 libxrandr2 libxdamage1 libxi6 libxtst6 \
+      libglib2.0-0t64 libxext6 libxfixes3 libdrm2 libxshmfence1 \
+      libpangocairo-1.0-0 fonts-liberation libgl1 libsecret-1-0 \
+      libappindicator3-1 libnotify4 \
     && apt-get clean && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
 
 # Copy compiled assets from Builder Stage
@@ -84,7 +140,10 @@ RUN apt-get update && apt-get install -y curl gnupg \
     && curl -fsSL https://packages.cloud.google.com/apt/doc/apt-key.gpg | gpg --dearmor -o /usr/share/keyrings/cloud.google.gpg \
     && echo "deb [signed-by=/usr/share/keyrings/cloud.google.gpg] https://packages.cloud.google.com/apt cloud-sdk main" > /etc/apt/sources.list.d/google-cloud-sdk.list \
     && apt-get update && apt-get install -y google-cloud-cli \
-    && rm -rf /var/lib/apt/lists/*
+    && ([ -f /etc/apt/sources.list.d/.ubuntu.sources.orig ] && mv /etc/apt/sources.list.d/.ubuntu.sources.orig /etc/apt/sources.list.d/ubuntu.sources || true) \
+    && ([ -f /etc/apt/.sources.list.orig ] && mv /etc/apt/.sources.list.orig /etc/apt/sources.list || true) \
+    && rm -f /etc/apt/apt.conf.d/99doxtr-local-apt \
+    && apt-get clean && rm -rf /var/lib/apt/lists/*
 
 # Pre-provision d2's Chromium (exact pinned revision) into the runtime image.
 RUN printf 'x -> y\n' > /tmp/_warmup.d2; printf 'y\n' | d2 /tmp/_warmup.d2 /tmp/_warmup.png >/dev/null 2>&1 || true && rm -f /tmp/_warmup.png /tmp/_warmup.d2
