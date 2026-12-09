@@ -1,4 +1,4 @@
-ARG BUILDER_IMAGE=doxtr/reactor-builder-assets:0.0.23
+ARG BUILDER_IMAGE=doxtr/reactor-builder-assets:0.0.24
 ARG FONTS_IMAGE=doxtr/reactor-builder-fonts:0.0.1
 ARG BASE_IMAGE=ubuntu:26.04
 
@@ -13,14 +13,14 @@ FROM ${FONTS_IMAGE} AS fonts
 # STAGE 2: Final Runtime Environment
 # ==========================================
 FROM ${BASE_IMAGE}
-LABEL maintainer="Jens Frey <jens.frey@coffeecrew.org>" Version="2026-12-08"
+LABEL maintainer="Jens Frey <jens.frey@coffeecrew.org>" Version="2026-12-09"
 
 ARG APT_MIRROR=""
 ARG APT_SECURITY_MIRROR=""
 ARG APT_PROXY=""
 
 # Check for updates here: https://github.com/nvm-sh/nvm
-ARG NVM_VER=v0.40.8
+ARG NVM_VER=v0.41.0
 
 # Setup Environment Variables
 ENV DEBIAN_FRONTEND=noninteractive \
