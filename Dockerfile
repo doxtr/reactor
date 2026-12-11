@@ -1,4 +1,4 @@
-ARG BUILDER_IMAGE=doxtr/reactor-builder-assets:0.0.28
+ARG BUILDER_IMAGE=doxtr/reactor-builder-assets:0.0.29
 ARG FONTS_IMAGE=doxtr/reactor-builder-fonts:0.0.1
 ARG BASE_IMAGE=ubuntu:26.04
 
@@ -13,7 +13,7 @@ FROM ${FONTS_IMAGE} AS fonts
 # STAGE 2: Final Runtime Environment
 # ==========================================
 FROM ${BASE_IMAGE}
-LABEL maintainer="Jens Frey <jens.frey@coffeecrew.org>" Version="2026-12-10"
+LABEL maintainer="Jens Frey <jens.frey@coffeecrew.org>" Version="2026-12-11"
 
 ARG APT_MIRROR=""
 ARG APT_SECURITY_MIRROR=""
