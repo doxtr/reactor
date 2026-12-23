@@ -1,4 +1,4 @@
-ARG BUILDER_IMAGE=doxtr/reactor-builder-assets:0.0.40
+ARG BUILDER_IMAGE=doxtr/reactor-builder-assets:0.0.41
 ARG FONTS_IMAGE=doxtr/reactor-builder-fonts:0.0.1
 ARG BASE_IMAGE=ubuntu:26.04
 
